@@ -612,7 +612,7 @@ async function start(kind){
     if(supported.includes('20')) supported.push(...parseSupported(await q('0120'),'20'));
     if(supported.includes('40')) supported.push(...parseSupported(await q('0140'),'40'));
     const dp=(await q('ATDPN')).replace(/[^0-9A-F]/gi,''); isCan=/[6-9AB]$/i.test(dp.replace(/^A/,''));
-    S=new Session(); H=new Health(); t0=performance.now(); clearEvents();
+    S=new Session(); H=new Health(); t0=performance.now(); clock0=Date.now(); clearEvents();
     det=new Detector(S,P,addEvent);
     setSt('on',(kind.startsWith('demo')?'Demo · ':'')+'Connected · '+P.name);
     $('bStop').disabled=false; $('bCodes').disabled=false; $('bClr').disabled=false; buildGauges();
@@ -742,11 +742,30 @@ $('bClr').onclick=()=>$('confirm').style.display='block';$('bClrNo').onclick=()=
 $('bClrYes').onclick=async()=>{$('confirm').style.display='none';if(!conn)return;polling=false;await new Promise(r=>setTimeout(r,400));const r=await conn.send('04',8000).catch(()=>'');$('codes').textContent=/44/.test(r)?'Codes cleared.':'The ECU did not confirm. Try with the key ON and the engine off.';polling=true;poll();};
 
 /* ---- export ---- */
+
+/* ---- csv, marks, autosave ---- */
+let clock0=null;
+function buildCsv(){const keys=Object.keys(S.ch);const lines=['time_s,clock,'+keys.join(',')];
+  const ck=t=>clock0?new Date(clock0+t*1000).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'}):'';
+  for(const[t]of (S.ch.rpm||[]))lines.push(t.toFixed(2)+','+ck(t)+','+keys.map(k=>{const v=S.at(k,t);return v==null?'':(+v).toFixed(3)}).join(','));
+  for(const e of S.events)lines.push(`# event,${e.type},${e.t.toFixed(2)},${ck(e.t)},${e.suspects.map(x=>x.n).join(' / ')}`);
+  for(const m of (S.marks||[]))lines.push(`# mark,${m.l},${m.t.toFixed(2)},${ck(m.t)}`);
+  lines.push(`# vehicle,${P.name}`);return lines.join('\n');}
+const MARKS=['Stalled','Almost stalled','Idle dropped','Idle high','Hesitated','Rough idle','AC ON','AC OFF','Started engine','Shut off','Other'];
+const mk=document.createElement('div');mk.innerHTML=`<button id="mkB" style="position:fixed;right:14px;bottom:18px;z-index:50;font-size:20px;padding:14px 18px;border-radius:30px;box-shadow:0 4px 16px #0007" class="pri">📍 Mark</button>
+<div id="mkS" hidden style="position:fixed;left:0;right:0;bottom:0;z-index:51;background:var(--panel);border-top:1px solid var(--line);padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:8px;box-shadow:0 -6px 20px #0008">
+${MARKS.map(l=>`<button data-l="${l}" style="font-size:18px;padding:14px 8px">${l}</button>`).join('')}<button id="mkX" style="font-size:18px;padding:14px 8px">Cancel</button></div>`;document.body.append(mk);
+let mkT=null;
+$('mkB').onclick=()=>{mkT=(performance.now()-t0)/1000;$('mkS').hidden=false;$('mkS').style.display='grid';beep(900,60);};
+$('mkX').onclick=()=>{$('mkS').hidden=true;$('mkS').style.display='none';};
+$('mkS').addEventListener('click',e=>{const l=e.target.dataset&&e.target.dataset.l;if(!l)return;S.marks=S.marks||[];S.marks.push({l,t:mkT});$('mkS').hidden=true;$('mkS').style.display='none';
+  say(`Marked "${l}" at ${new Date().toLocaleTimeString()}.`);beep(1200,80);autosave();});
+$('mkS').style.display='none';
+function autosave(){if(!S.ch.rpm)return;try{let c=buildCsv();if(c.length>2.5e6)c=c.slice(0,200)+'\n'+c.slice(-2.4e6);localStorage.setItem('idet-last',c);localStorage.setItem('idet-last-when',new Date().toLocaleString());}catch(e){}}
+setInterval(autosave,20000);document.addEventListener('visibilitychange',()=>{if(document.hidden)autosave();});
+(function(){let w=null;try{w=localStorage.getItem('idet-last-when')}catch(e){}if(!w)return;const b=document.createElement('button');b.textContent='Recover last session ('+w+')';b.onclick=()=>{try{const c=localStorage.getItem('idet-last');const u=URL.createObjectURL(new Blob([c],{type:'text/csv'}));const a=document.createElement('a');a.href=u;a.download='idle-detective-recovered.csv';document.body.append(a);a.click();a.remove();say('Recovered session saved to Downloads.');}catch(e){say('Nothing to recover.')}};$('bExport').parentNode.append(b);})();
 $('bExport').onclick=async()=>{
-  const keys=Object.keys(S.ch);if(!S.ch.rpm)return say('Nothing recorded yet.');
-  const lines=['time_s,'+keys.join(',')];for(const[t]of S.ch.rpm)lines.push(t.toFixed(2)+','+keys.map(k=>{const v=S.at(k,t);return v==null?'':(+v).toFixed(3)}).join(','));
-  for(const e of S.events)lines.push(`# event,${e.type},${e.t.toFixed(2)},${e.suspects.map(s=>s.n).join(' / ')}`);
-  const csv=lines.join('\n');
+  if(!S.ch.rpm)return say('Nothing recorded yet.');const csv=buildCsv();
   if(dl){try{await dl.save({filename:`idle-detective-${Date.now()}.csv`,data:csv});return say('Saved.');}catch(e){}}
   try{const u=URL.createObjectURL(new Blob([csv],{type:'text/csv'}));const a=document.createElement('a');a.href=u;a.download=`idle-detective-${new Date().toISOString().slice(0,16).replace(/[:T]/g,'-')}.csv`;document.body.append(a);a.click();a.remove();setTimeout(()=>URL.revokeObjectURL(u),5000);say('Saved the CSV to your Downloads folder (also copied to the clipboard).');}catch(e){}
   try{await navigator.clipboard.writeText(csv);}catch(e){}
