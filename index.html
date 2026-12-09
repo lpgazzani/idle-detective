@@ -54,6 +54,7 @@ button:disabled{opacity:.45}
       <option value="dip">Demo: idle dips → stall</option>
       <option value="rich">Demo: rich + misfire bounce</option>
       <option value="hes">Demo: light-throttle hesitation</option>
+      <option value="flare">Demo: idle flare (Subaru IAC)</option>
     </select>
     <button id="bStop" disabled>Disconnect</button>
   </div>
@@ -161,6 +162,11 @@ table.tz{width:100%;border-collapse:collapse;font-size:15px}table.tz td,table.tz
   <div id="rlRun"></div>
 </div></section>
 <section class="band" style="padding-top:0"><div class="wrap">
+  <h2>Idle air</h2>
+  <div class="small mute" style="margin-bottom:8px">Tracks where the idle air is coming from. With the throttle shut, air can only get in through the idle air valve (the MAF sees it) or through a leak after the MAF (the MAF doesn't). Any RPM rise with the car stopped and the pedal up is logged as an idle flare and explained.</div>
+  <div class="hl" id="idleair"><div class="hc mute">Fills in once the engine is idling.</div></div>
+</div></section>
+<section class="band" style="padding-top:0"><div class="wrap">
   <h2>Sensor health</h2>
   <div class="small mute" style="margin-bottom:8px">Watches every sensor on its own for readings that are physically impossible (electrical faults), slow swings (air or thermostat), stuck values and out-of-range readings. Each flag says whether to clean, bleed or replace.</div>
   <div class="hl" id="health"><div class="hc mute">Fills in once the engine is running.</div></div>
@@ -246,6 +252,9 @@ const SUSPECTS={
  elec:{n:'Voltage dip (alternator, battery, grounds)',c:'Check charging voltage (13.8–14.6 V at idle) and the engine-to-body grounds.'},
  cvt:{n:'Transmission load (CVT / lock-up / AC compressor)',c:'Compare the same throttle in Neutral and in Drive, and with the AC off. If it only happens in gear, the load is coming from the drivetrain.'},
  fcut:{n:'ECU deliberately cutting fuel',c:'The ECU reported decel fuel cut. If you weren\'t decelerating, the TPS or speed signal is lying to it.'},
+ iacwire:{n:'Idle air valve not being driven (power, wiring or ECU driver)',c:'The idle air valve is a stepper motor the ECU moves in tiny steps. If one of its 4 drive circuits drops out (codes P1510–P1517), the valve loses its place and stays too far open, so the idle flares. Check the IAC fuse and 12 V at the valve, the connector pins (green corrosion, loose fit) and the harness back to the ECU. A new valve on a bad circuit does the same thing.'},
+ throttle:{n:'Throttle plate or cable not fully closing',c:'With the engine off, have someone release the pedal and look at the throttle plate and cable: it should snap shut against its stop. Check for cable slack, a sticky pedal, carbon on the plate edge, or the idle stop screw turned in.'},
+ fastidle:{n:'ECU commanding a high idle (coolant sensor reading cold, AC idle-up)',c:'The ECU raises idle on purpose when it thinks the engine is cold or the AC is on. Compare the coolant reading to reality and watch for it jumping cold. Test with the AC fully off.'},
  etb:{n:'Electronic throttle not following the pedal',c:'The ECU is limiting the throttle (limp mode or a fault). Read codes and check the throttle body and pedal sensor.'}
 };
 
@@ -272,13 +281,13 @@ const DTC={P0171:'System too lean (bank 1)',P0172:'System too rich (bank 1)',P03
  P0106:'MAP range/performance',P0107:'MAP low input',P0108:'MAP high input',P0112:'IAT low',P0113:'IAT high',P0116:'ECT range/performance',P0117:'ECT low input',P0118:'ECT high input',P0125:'Slow warm-up to closed loop',P0128:'Thermostat below regulating temp',
  P0121:'TPS range/performance',P0122:'TPS low',P0123:'TPS high',P0130:'O2 B1S1 circuit',P0131:'O2 B1S1 low voltage',P0132:'O2 B1S1 high voltage',P0133:'O2 B1S1 slow response',P0134:'O2 B1S1 no activity',P0135:'O2 B1S1 heater',P0141:'O2 B1S2 heater',
  P0325:'Knock sensor circuit',P0335:'Crank position sensor',P0340:'Cam position sensor',P0401:'EGR flow insufficient',P0420:'Catalyst efficiency below threshold',P0441:'EVAP purge flow',P0446:'EVAP vent control',P0455:'EVAP large leak',P0456:'EVAP small leak',
- P0011:'Intake cam timing over-advanced',P2101:'Throttle actuator control motor range',P2135:'TPS A/B correlation',P2138:'Pedal sensor D/E correlation',P1456:'EVAP leak (fuel tank side, Honda)',P1491:'EGR lift insufficient (Honda)',P1259:'VTEC system (Honda)',P0012:'Intake cam timing over-retarded'};
+ P0011:'Intake cam timing over-advanced',P2101:'Throttle actuator control motor range',P2135:'TPS A/B correlation',P2138:'Pedal sensor D/E correlation',P1456:'EVAP leak (fuel tank side, Honda)',P1491:'EGR lift insufficient (Honda)',P1259:'VTEC system (Honda)',P0012:'Intake cam timing over-retarded',P1507:'Idle control system (Subaru)',P1510:'Idle air valve signal 1 circuit low (Subaru)',P1511:'Idle air valve signal 1 circuit high (Subaru)',P1512:'Idle air valve signal 2 circuit low (Subaru)',P1513:'Idle air valve signal 2 circuit high (Subaru)',P1514:'Idle air valve signal 3 circuit low (Subaru)',P1515:'Idle air valve signal 3 circuit high (Subaru)',P1516:'Idle air valve signal 4 circuit low (Subaru)',P1517:'Idle air valve signal 4 circuit high (Subaru)'};
 
 /* ---- Emulated ELM327 for demo mode ---- */
 function makeEmulator(scn){
   const t0=Date.now(); const rnd=(a)=>(Math.random()*2-1)*a;
   const can=scn==='hes';
-  const sup=scn==='hes'?['03','04','05','06','07','0C','0D','0E','0F','10','11','14','34','42','44','45','49','4C']:scn==='dip'?['03','04','05','06','07','0B','0C','0D','0E','0F','11','14','15']:['03','04','05','06','07','0B','0C','0D','0E','0F','11','14','15'];
+  const sup=scn==='flare'?['03','04','05','06','07','0C','0D','0E','0F','10','11','14','15']:scn==='hes'?['03','04','05','06','07','0C','0D','0E','0F','10','11','14','34','42','44','45','49','4C']:scn==='dip'?['03','04','05','06','07','0B','0C','0D','0E','0F','11','14','15']:['03','04','05','06','07','0B','0C','0D','0E','0F','11','14','15'];
   const mask=b=>{let m=0;for(const p of sup){const n=parseInt(p,16)-parseInt(b,16);if(n>=1&&n<=32)m|=1<<(32-n);}if(b==='00'&&sup.some(p=>parseInt(p,16)>0x20))m|=1;if(b==='20'&&sup.some(p=>parseInt(p,16)>0x40))m|=1;return (m>>>0).toString(16).toUpperCase().padStart(8,'0');};
   let stalled=false;
   function state(){
@@ -291,6 +300,9 @@ function makeEmulator(scn){
       o.stft=rnd(4)+(ev?3:0); o.ltft=6; o.tim=12+rnd(1.5)+(ev?6*air:0); o.o2=.45+.38*Math.sin(t*4.7)+rnd(.05); o.o2b=.65; o.load=22+rnd(1);
       if(t>12&&Math.random()<.3)o.ect=49; // demo: corroded ECT connector glitch
       if(stalled){o.map=100;o.stft=0;o.tim=0;o.o2=.45;o.fsys=1;}
+    } else if(scn==='flare'){ // Subaru-like: idle air valve loses steps and sticks open
+      const ph=t%30, fl=ph>12&&ph<20, x=fl?Math.min(1,(ph-12)/1.5)*Math.min(1,(20-ph)/1.5):0;
+      o.rpm=760+x*2100+rnd(20); o.maf=2.9+x*6.5+rnd(.12); o.tps=12+rnd(.15); o.ect=88; o.stft=rnd(3); o.ltft=4; o.tim=15-x*9+rnd(1); o.o2=.45+.38*Math.sin(t*4.7); o.o2b=.65; o.load=24+x*4; o.fsys=x>.6?4:2; o.map=30;
     } else if(scn==='rich'){
       const hunt=Math.sin(t*2*Math.PI/3.2); const miss=Math.random()<.18?-90:0;
       o.rpm=780+hunt*120+miss+rnd(10); o.map=34-hunt*3+(miss?4:0); o.stft=-17+rnd(3); o.ltft=-14; o.o2=.82+rnd(.06); o.o2b=.7; o.tim=10+hunt*-5+rnd(1); o.load=28; o.ect=t<20?55+t:75; o.iat=22;
@@ -337,9 +349,16 @@ function Detector(S,profile,onEvent){
   const thr=(t)=>{for(const k of ['ped','tps','rtps']){const v=S.at(k,t);if(v!=null)return v;}return null;};
   function baseline(t){const r=S.range('rpm',t-12,t-1.2).filter(p=>isIdle(p[0],p[1])).map(p=>p[1]);return r.length>4?median(r):null;}
   function fire(type,t,extra){if(lastEv[type]&&t-lastEv[type]<(type==='hunt'?20:6))return;lastEv[type]=t;pending.push({type,t,...extra});}
-  this.baseline=baseline;
+  this.baseline=baseline; let flareSince=null;
+  const closedTps=(t)=>{const r=S.range('tps',t-120,t);return r.length?Math.min(...r.map(p=>p[1])):null;};
   this.onRpm=function(t,rpm){
     if(rpm>400){if(!running){running=true;runSince=t;}}
+    if(running&&t-runSince>8){const v=S.at('vss',t),tp=S.at('tps',t),c0=closedTps(t),ect=S.at('ect',t);
+      const hi=(profile.idle?profile.idle[1]:850)+400, pedal=tp!=null&&c0!=null&&tp-c0>5, coldFast=ect!=null&&ect<45&&rpm<1700;
+      if((v==null||v<2)&&rpm>hi&&!pedal&&!coldFast){if(flareSince==null)flareSince=t;
+        if(t-flareSince>=1.5&&!(lastEv.flare&&t-lastEv.flare<25)){lastEv.flare=t;pending.push({type:'flare',t,peak:rpm,since:flareSince});}}
+      else flareSince=null;
+      if(flareSince!=null){const e=pending.find(x=>x.type==='flare'&&x.t>=flareSince);if(e&&rpm>e.peak)e.peak=rpm;}}
     if(running&&rpm<250&&t-runSince>2){running=false;fire('stall',t,{});}
     if(running&&t-runSince>3){
       const idle=isIdle(t,rpm);
@@ -353,7 +372,7 @@ function Detector(S,profile,onEvent){
         if(!shift&&th1!=null&&th0!=null&&r0!=null){if(th1-th0>=2.5&&rpm-r0<-60)fire('hesitation',t,{dth:th1-th0,drpm:rpm-r0});
           else if(th1-th0>=-1&&rpm-r0<-200&&(S.at('vss',t)||0)>3)fire('stumble',t,{drpm:rpm-r0});}}
     }
-    for(let i=pending.length-1;i>=0;i--){const e=pending[i];if(t>=e.t+1.6||(e.type==='stall'&&t>=e.t+.5)){pending.splice(i,1);onEvent(diagnose(S,profile,e));}}
+    for(let i=pending.length-1;i>=0;i--){const e=pending[i];if(t>=e.t+1.6||(e.type==='stall'&&t>=e.t+.5)){pending.splice(i,1);onEvent(e.type==='flare'?diagnoseFlare(S,profile,e):diagnose(S,profile,e));}}
   };
 }
 
@@ -458,6 +477,66 @@ function diagnose(S,P,e){
 }
 
 const tF=c=>Math.round(c*9/5+32)+'°F';
+function diagnoseFlare(S,P,e){
+  const t=e.t, F=[], sc={}; const add=(k,v)=>sc[k]=(sc[k]||0)+v; const tip=k=>(P.tips&&P.tips[k])||SUSPECTS[k].c;
+  const f1=(v,d=1)=>v==null?'–':(+v).toFixed(d), W=(k,a,b)=>stats(S.range(k,a,b));
+  const lo=P.idle?P.idle[1]+150:950;
+  // baseline: last calm idle before the flare
+  const calm=S.range('rpm',e.since-40,e.since-1).filter(p=>p[1]>350&&p[1]<lo);
+  const b0=calm.length?calm[0][0]:null,b1=calm.length?calm[calm.length-1][0]:null;
+  const bR=calm.length>3?stats(calm).mean:null, bM=b0!=null?W('maf',b0,b1):null, bT=b0!=null?W('tps',b0,b1):null;
+  const fR=W('rpm',t-1.5,t+1.5), fM=W('maf',t-1.5,t+1.5), fT=W('tps',t-1.5,t+1.5), fS=W('stft',t-2,t+1.5), fL=W('ltft',t-2,t+1.5);
+  const fs=S.range('fsys',t-2,t+2).map(p=>p[1]), tim=W('tim',t-1.5,t+1.5), timB=b0!=null?W('tim',b0,b1):null;
+  const ect=S.at('ect',t), ect30=S.at('ect',t-30), c0=(()=>{const r=S.range('tps',t-120,t);return r.length?Math.min(...r.map(p=>p[1])):null;})();
+  F.push(`RPM climbed to <b>${Math.round(e.peak)}</b> with the car stopped${bR?` (calm idle before it was about ${Math.round(bR)})`:''}.`);
+  // 1) throttle
+  if(fT&&c0!=null){const d=fT.mean-c0;
+    if(d>1.5){F.push(`<b>Throttle was not fully closed:</b> TPS read ${f1(fT.mean)}% vs its closed reading of ${f1(c0)}% (+${f1(d)}%). Extra air came in past the throttle plate.`);add('throttle',4);add('tps',1);}
+    else F.push(`<b>Throttle stayed closed</b> (TPS ${f1(fT.mean)}%, closed is ${f1(c0)}%). The extra air did <i>not</i> come through the throttle plate.`);}
+  else F.push('No throttle (TPS) reading, so the app can\'t tell whether the throttle was open.');
+  // 2) air path: did the MAF see it?
+  const thrClosed=!(fT&&c0!=null&&fT.mean-c0>1.5);
+  if(fM&&bM&&bR&&fR){const aB=bM.mean/bR*1000,aF=fM.mean/fR.mean*1000,ratio=aF/aB;
+    F.push(`MAF went from ${f1(bM.mean)} to ${f1(fM.mean)} g/s (${f1(aB,2)} → ${f1(aF,2)} g/s per 1,000 rpm).`);
+    if(fM.mean>bM.mean*1.35&&ratio>.75){if(thrClosed){F.push('<b>The MAF saw the extra air</b>, so it came in through the metered path. With the throttle shut, the only metered way in is the <b>idle air valve</b>: it opened too far or is stuck open.');add('iac',4);add('iacwire',3);}}
+    else if(ratio<.7){F.push('<b>RPM rose but the MAF didn\'t see matching air.</b> Air is getting in <i>after</i> the MAF (cracked intake boot, PCV hose, brake booster line, idle air valve gasket), or the MAF is under-reading.');add('leak',4);add('maf',2);}
+    else {F.push('Airflow rose roughly with RPM.');add('iac',2);}
+    if(fM.max-fM.min>Math.max(1.5,fM.mean*.5)&&fT&&fT.max-fT.min<1&&fR.max-fR.min<150)F.push(`MAF jumped around (${f1(fM.min)}–${f1(fM.max)} g/s) while the throttle didn't move. Check the MAF plug for a loose or corroded pin.`);}
+  else F.push('Not enough MAF readings around this flare to judge the air path. Use the <b>Air</b> chart so the MAF is read more often.');
+  // 3) mixture
+  if(fS&&fL){const tr=fS.mean+fL.mean;if(tr>12){F.push(`Mixture went <b>lean</b> (trims ${f1(tr)}%), which fits <b>unmetered air</b>.`);add('leak',2);}
+    else if(tr<-12){F.push(`Mixture went <b>rich</b> (trims ${f1(tr)}%).`);add('rich',1);} else F.push(`Fuel trims stayed normal (${f1(tr)}%).`);}
+  // 4) is the ECU asking for it or fighting it?
+  if(fs.includes(4)){F.push('<b>The ECU was cutting fuel</b> to pull the RPM down. It did not want this RPM: air it can\'t control is forcing it up.');add('iac',2);add('leak',1);add('throttle',1);}
+  if(tim&&timB&&tim.mean<timB.mean-6)F.push(`The ECU also <b>pulled timing</b> (${f1(timB.mean,0)}° → ${f1(tim.mean,0)}°) to fight the high RPM.`);
+  if(ect!=null){if(ect<60){F.push(`Coolant reads ${Math.round(ect*9/5+32)}°F, so the ECU may be <b>asking</b> for a fast idle on purpose.`);add('fastidle',3);add('ect',2);}
+    if(ect30!=null&&ect30-ect>8){F.push(`<b>Coolant reading jumped cold</b> (${Math.round(ect30*9/5+32)} → ${Math.round(ect*9/5+32)}°F) just before. A glitching coolant sensor makes the ECU raise idle.`);add('ect',4);add('fastidle',2);}}
+  if(P.name.includes('Subaru'))add('iacwire',1);
+  const sus=Object.entries(sc).filter(([,v])=>v>0).sort((a,b)=>b[1]-a[1]).slice(0,4).map(([k,v])=>({k,n:SUSPECTS[k].n,check:tip(k),score:v}));
+  return {...e,title:'Idle flare (car stopped)',rpmTxt:`${bR?Math.round(bR):'?'} → ${Math.round(e.peak)} rpm`,findings:F,suspects:sus,lead:[]};
+}
+function idleAirReport(S,P){
+  const out=[];const last=S.ch.rpm&&S.ch.rpm.length?S.ch.rpm[S.ch.rpm.length-1][0]:0;if(!last)return out;
+  const add=(s,label,msg)=>out.push({s,label,msg});const f1=(v,d=1)=>(+v).toFixed(d);
+  const hiIdle=(P.idle?P.idle[1]:850)+400;
+  const closedPts=(k)=>S.range(k,last-90,last).filter(p=>{const r=S.at('rpm',p[0]),v=S.at('vss',p[0]);return r>350&&(v==null||v<2);});
+  const tps=closedPts('tps'),c0=tps.length?Math.min(...tps.map(p=>p[1])):null;
+  if(tps.length>5){const near=tps.filter(p=>p[1]<=c0+1.5).length/tps.length,st=stats(tps);
+    add(st.max-st.min<1.5?'ok':'warn','Throttle at idle',`Closed reading ${f1(c0)}%. ${st.max-st.min<1.5?'Steady, returns to the same spot.':`Moved ${f1(st.min)}–${f1(st.max)}% while idling (${Math.round(near*100)}% of the time fully closed). If you weren\'t touching the pedal, the cable or TPS is the problem.`}`);}
+  const ect=S.last('ect'),warm=ect!=null&&ect>=75;
+  const idleM=S.range('maf',last-60,last).filter(p=>{const r=S.at('rpm',p[0]),v=S.at('vss',p[0]),tp=S.at('tps',p[0]);return r>350&&r<hiIdle&&(v==null||v<2)&&(tp==null||c0==null||tp<=c0+1.5);});
+  if(idleM.length>4){const m=stats(idleM),lo=P.l*.9,hi=P.l*1.6,sd=Math.sqrt(idleM.reduce((a,p)=>a+(p[1]-m.mean)**2,0)/idleM.length);
+    add(!warm?'warn':m.mean>hi?'bad':m.mean<lo*.8?'warn':'ok','Idle airflow (MAF, throttle closed)',`${f1(m.mean,2)} g/s; a warm ${P.l} L should be about ${f1(lo)}–${f1(hi)} g/s.${!warm?' Not fully warm yet, so a bit high is normal.':m.mean>hi?' Too much air is getting past the closed throttle: the idle air valve is open too far or something is holding the plate open.':''}`);
+    add(sd/m.mean>.18?'warn':'ok','MAF steadiness at idle',sd/m.mean>.18?`Wobbling ±${f1(sd,2)} g/s with the throttle closed. A MAF that jumps around at steady idle means a loose plug, a dirty sensor or a failing sensor.`:`Steady (±${f1(sd,2)} g/s). The MAF signal looks trustworthy.`);
+    const r=S.range('rpm',last-60,last).filter(p=>p[1]>350&&p[1]<hiIdle);if(r.length>4){const rm=stats(r).mean;add('ok','Air per 1,000 rpm',`${f1(m.mean/rm*1000,2)} g/s. During a flare, if this stays about the same, the extra air is coming through the idle air valve; if it drops, air is sneaking in after the MAF.`);}}
+  else add('warn','Idle airflow (MAF, throttle closed)','No closed-throttle idle MAF readings yet. Let it idle with the Air chart selected.');
+  const fl=(S.events||[]).filter(e=>e.type==='flare');
+  if(fl.length){const l=fl[fl.length-1];add('bad','Idle flares this session',`${fl.length} so far. Latest: ${l.rpmTxt}. Top suspect: ${l.suspects[0]?l.suspects[0].n:'–'}.`);}
+  else add('ok','Idle flares this session','None yet. The app catches any rise above '+hiIdle+' rpm with the car stopped and the pedal up.');
+  if(ect!=null)add(ect>=75?'ok':'warn','Coolant (what the ECU thinks)',`${Math.round(ect*9/5+32)}°F${ect<75?'. The ECU raises idle until this reads warm.':'.'}`);
+  return out;
+}
+
 function checksFor(S,P){
   const out=[], t=S.ch.rpm&&S.ch.rpm.length?S.ch.rpm[S.ch.rpm.length-1][0]:0, run=S.range('rpm',t-30,t).filter(p=>p[1]>400);
   const ect=S.last('ect'),iat=S.last('iat'),firstE=S.ch.ect&&S.ch.ect[0],firstI=S.ch.iat&&S.ch.iat[0];
@@ -560,7 +639,7 @@ function trimZones(S){
   else verdict='Idle for a minute and then drive to fill in the zones.';
   return {rows,verdict};
 }
-if(typeof module!=='undefined')module.exports={Health,healthReport,trimZones,schedule,PIDS,PROFILES,elmParse,parseSupported,decodeDTCs,makeEmulator,Session,Detector,diagnose,checksFor};
+if(typeof module!=='undefined')module.exports={diagnoseFlare,idleAirReport,Health,healthReport,trimZones,schedule,PIDS,PROFILES,elmParse,parseSupported,decodeDTCs,makeEmulator,Session,Detector,diagnose,checksFor};
 </script>
 
 <script>
@@ -635,7 +714,7 @@ async function poll(){
     if(pid==='0C')nd=0;
     const b=elmParse(pid,r); if(!b)continue; const d=PIDS[pid]; let v=d.d(b);
     S.push(d.k,t,v); H.on(S,d.k,t,v); if(d.k==='rpm')det.onRpm(t,v);
-    if(++slowEvery%6===0)renderChecks();if(slowEvery%30===0){renderHealth();renderZones();}
+    if(++slowEvery%6===0)renderChecks();if(slowEvery%30===0){renderHealth();renderZones();}if(slowEvery%12===0)renderIdleAir();
   }
 }
 
@@ -650,6 +729,7 @@ function renderChecks(){const c=checksFor(S,P);if(!c.length)return;$('checks').i
 buildGauges();
 function renderHealth(){const r=healthReport(S,H);if(!r.length)return;r.sort((a,b)=>({bad:0,warn:1,ok:2}[a.s]-{bad:0,warn:1,ok:2}[b.s]));
   $('health').innerHTML=r.map(x=>`<div class="hc ${x.s}"><b><span class="dot ${x.s}"></span>${esc(x.label)}</b><div class="small">${esc(x.msg)}</div>${x.fix?`<div class="small mute" style="margin-top:4px">${esc(x.fix)}</div>`:''}</div>`).join('');}
+function renderIdleAir(){const r=idleAirReport(S,P);if(!r.length)return;$('idleair').innerHTML=r.map(x=>`<div class="hc ${x.s}"><b><span class="dot ${x.s}"></span>${esc(x.label)}</b><div class="small">${esc(x.msg)}</div></div>`).join('');}
 function renderZones(){const z=trimZones(S);$('tz').innerHTML=z.rows.map(r=>`<tr><td>${r.name}</td><td class="r">${r.trim==null?'–':(r.trim>0?'+':'')+r.trim.toFixed(1)+'%'}</td><td class="r">${r.n}</td></tr>`).join('');$('tzv').textContent=z.verdict;}
 renderZones();
 
@@ -751,7 +831,7 @@ function buildCsv(){const keys=Object.keys(S.ch);const lines=['time_s,clock,'+ke
   for(const e of S.events)lines.push(`# event,${e.type},${e.t.toFixed(2)},${ck(e.t)},${e.suspects.map(x=>x.n).join(' / ')}`);
   for(const m of (S.marks||[]))lines.push(`# mark,${m.l},${m.t.toFixed(2)},${ck(m.t)}`);
   lines.push(`# vehicle,${P.name}`);return lines.join('\n');}
-const MARKS=['Stalled','Almost stalled','Idle dropped','Idle high','Hesitated','Rough idle','AC ON','AC OFF','Started engine','Shut off','Other'];
+const MARKS=['Stalled','Almost stalled','Idle dropped','Idle high','Hesitated','Rough idle','AC ON','AC OFF','Idle flared','Wiggled IAC plug','Tapped IAC','Started engine','Shut off','Other'];
 const mk=document.createElement('div');mk.innerHTML=`<button id="mkB" style="position:fixed;right:14px;bottom:18px;z-index:50;font-size:20px;padding:14px 18px;border-radius:30px;box-shadow:0 4px 16px #0007" class="pri">📍 Mark</button>
 <div id="mkS" hidden style="position:fixed;left:0;right:0;bottom:0;z-index:51;background:var(--panel);border-top:1px solid var(--line);padding:14px;display:grid;grid-template-columns:1fr 1fr;gap:8px;box-shadow:0 -6px 20px #0008">
 ${MARKS.map(l=>`<button data-l="${l}" style="font-size:18px;padding:14px 8px">${l}</button>`).join('')}<button id="mkX" style="font-size:18px;padding:14px 8px">Cancel</button></div>`;document.body.append(mk);
@@ -781,7 +861,7 @@ function rlKey(){return Object.keys(PROFILES).find(k=>PROFILES[k]===P);}
 function rlIntro(){const k=rlKey();
   $('rlIntro').innerHTML=k==='ver'?'Nissan <b>Idle Air Volume Learning</b> for the electronic throttle. Do it after cleaning the throttle body, replacing the MAF, disconnecting the battery, or when idle is rough or it stalls with no codes. The app checks the conditions live and counts every step out loud, because the pedal timing has to be exact. <b>Do the MAF fix first:</b> if the MAF is bad, the ECU learns the wrong airflow.'
   :k==='crv'?'The 1998 Honda has no pedal procedure. The ECU relearns idle on its own after a code clear or battery disconnect. The guided steps below hold a clean idle for 10 minutes with every load off, so the learned idle comes out right.'
-  :k==='imp'?'The 1999 Subaru relearns idle on its own after a code clear or battery disconnect. The guided steps below hold a warm, clean idle with every load off so the IAC learns its base position.'
+  :k==='imp'?'<b>Idle air valve check</b> for the 1999 Subaru. Generic OBD2 can\'t read the valve\'s position on this car, so the app tests it indirectly: baseline idle and airflow, a key-off reset (listen for the buzz), then a wiggle test and a tap test, and it tells you what each result means. About 4 minutes, engine warm.'
   :'Pick your car in the vehicle menu at the top. Most cars relearn idle by themselves after a warm, no-load idle; Nissans need the pedal procedure.';}
 function rlPre(){const ect=S.last('ect'),volt=S.last('volt'),vss=S.last('vss'),rpm=S.last('rpm');const k=rlKey();
   const it=[];
@@ -811,13 +891,40 @@ function rlSteps(k){
    {h:'Idle 20 seconds',d:'Let it settle.',t:20},
    {h:'Blip it',d:'Rev it lightly 2 or 3 times (to about 2,000 rpm), then let it fall back to idle.',w:'Done revving'},
    {h:'Check idle',d:'Watching idle for 30 seconds.',t:30,chk:'idle'}];
+  if(k==='imp')return[
+   {h:'Warm up',d:'Engine running, fully warm (drive 10 minutes first).',w:'Engine is warm',chk:'warm'},
+   {h:'Everything off',d:'AC, heater fan, headlights, rear defrost and radio OFF. Wheels straight. Pick the Air chart so the MAF is read fast.',w:'All off'},
+   {h:'Baseline idle',d:'Hands off. Do not touch the pedal. Recording how it idles on its own.',t:60,cap:'base'},
+   {h:'Engine OFF',d:'Turn the key OFF and wait.',t:10,cls:'stop'},
+   {h:'Listen to the idle air valve',d:'Put your ear near the idle air valve on the throttle body, then turn the key to ON (do not start). The ECU resets the valve: you should hear a short buzz or clicking.',ask:['Heard it','Heard nothing'],key:'buzz',cls:'go'},
+   {h:'Start the engine',d:'Start it. Hands off the pedal.',w:'Engine started',cls:'go'},
+   {h:'Idle after the reset',d:'Hands off. Recording idle right after the valve was reset.',t:45,cap:'restart'},
+   {h:'Wiggle test',d:'Gently wiggle the idle air valve plug and its wires back and forth. Keep doing it until the timer ends.',t:20,cap:'wiggle'},
+   {h:'Tap test',d:'Tap the idle air valve body lightly with the handle of a screwdriver, a few times.',t:15,cap:'tap'},
+   {h:'Results',d:'Reading the recordings.',t:2,chk:'iac'}];
   return[
    {h:'Warm up',d:'Engine running, fully warm, AC and every load off.',w:'Engine is warm',chk:'warm'},
    {h:'Idle, hands off',d:'Let it idle untouched. Do not touch the pedal, steering or AC.',t:600},
    {h:'Check idle',d:'Watching idle for 30 seconds.',t:30,chk:'idle'}];}
+function iacSummary(C,A){const L=[],f=(v,d=0)=>v==null?'–':(+v).toFixed(d),[lo,hi]=P.idle,b=C.base,r=C.restart,w=C.wiggle,tp=C.tap;
+  const line=(n,x)=>x&&x.rpm?`${n}: ${f(x.rpm.mean)} rpm (${f(x.rpm.min)}–${f(x.rpm.max)}), MAF ${x.maf?f(x.maf.mean,2)+' g/s':'–'}, TPS ${x.tps?f(x.tps.mean,1)+'%':'–'}`:`${n}: no data`;
+  L.push('<b>What was recorded</b><br>'+[line('Baseline',b),line('After reset',r),line('Wiggle',w),line('Tap',tp)].join('<br>'));
+  const V=[];
+  if(A.buzz==='Heard nothing')V.push('<b>No buzz at key-on:</b> the idle air valve isn\'t being reset, so it isn\'t getting power or drive signals. With codes P1510–P1517 this points to the <b>circuit</b>, not the valve: check the fuse, the plug pins and the wires back to the ECU. A meter would confirm 12 V at the plug.');
+  else if(A.buzz==='Heard it')V.push('Valve buzzed at key-on, so it has power and at least some drive signal.');
+  if(b&&b.rpm){if(b.rpm.max>hi+400)V.push(`<b>Baseline flared</b> to ${f(b.rpm.max)} rpm with the pedal up.`);else if(b.rpm.mean>hi+100)V.push(`Baseline idle is <b>high</b> (${f(b.rpm.mean)} vs ${lo}–${hi}).`);else if(b.rpm.sd>60)V.push(`Baseline idle is <b>unsteady</b> (±${f(b.rpm.sd)} rpm).`);else V.push('Baseline idle was steady and in range.');
+    if(b.maf&&b.maf.mean>P.l*1.6)V.push(`Idle airflow ${f(b.maf.mean,2)} g/s is <b>too high</b> for a warm ${P.l} L (about ${f(P.l*.9,1)}–${f(P.l*1.6,1)}) with the throttle closed: the idle air valve is open too far.`);}
+  if(b&&r&&b.rpm&&r.rpm){const d=r.rpm.mean-b.rpm.mean;if(Math.abs(d)>150)V.push(`Idle changed by <b>${d>0?'+':''}${f(d)} rpm</b> after the key-off reset. The valve was in the wrong position before, so it is <b>losing its place</b>: a flaky drive circuit or a sticking valve.`);}
+  const jumpy=x=>x&&x.rpm&&(x.rpm.max-x.rpm.min>250||(x.maf&&x.maf.max-x.maf.min>2));
+  if(jumpy(w))V.push(`<b>Wiggling the plug moved the idle</b> (${f(w.rpm.min)}–${f(w.rpm.max)} rpm). Bad connection at the idle air valve plug or its wires: clean and tighten the pins, or replace the pigtail.`);
+  else if(w&&w.rpm)V.push('Wiggling the plug didn\'t change anything.');
+  if(jumpy(tp))V.push(`<b>Tapping the valve moved the idle</b> (${f(tp.rpm.min)}–${f(tp.rpm.max)} rpm). The valve is sticking (carbon in the bore or a bad valve).`);
+  else if(tp&&tp.rpm)V.push('Tapping the valve didn\'t change anything.');
+  V.push('Next: tap <b>Read codes</b> and send a screenshot, plus the session CSV.');
+  return `<div style="margin-top:10px">${L.join('')}<p>${V.join('<br><br>')}</p></div>`;}
 function rlPedHtml(){return `<div class="small mute" style="margin-top:6px">Live pedal: <b id="rlPv">–</b></div><div class="pedbar"><i id="rlPb"></i></div>`;}
 async function rlRun(){
-  const k=rlKey(),steps=rlSteps(k);steps.filter(x=>!x.sub).forEach((x,i)=>x.n=i+1);rl={stop:false};relFocus=['49','11','45','4C'];focusVer++;
+  const k=rlKey(),steps=rlSteps(k);steps.filter(x=>!x.sub).forEach((x,i)=>x.n=i+1);rl={stop:false,cap:{},ans:{}};relFocus=k==='ver'?['49','11','45','4C']:['10','11','05','06'];focusVer++;
   $('rlGo').hidden=true;$('rlAbort').hidden=false;const box=$('rlRun');
   const sleep=ms=>new Promise(r=>setTimeout(r,ms));
   const show=(st,extra)=>{box.innerHTML=`<div class="stp ${st.cls||''}"><div class="small mute">Step ${st.n} of ${steps.filter(x=>!x.sub).length}</div><div class="big">${esc(st.h)}</div><div>${esc(st.d)}</div>${extra||''}${st.ped?rlPedHtml():''}</div>`;};
@@ -830,8 +937,14 @@ async function rlRun(){
     if(st.chk==='warm'){show(st,'<div id="rlW" class="small" style="margin-top:6px"></div>');const ok=()=>{const e=S.last('ect');$('rlW')&&($('rlW').textContent=e==null?'Coolant: no data yet':'Coolant '+Math.round(e*9/5+32)+'°F '+(e>=70?'✓ warm':'(needs 158°F)'));return e!=null&&e>=70;};const iv=setInterval(ok,500);ok();await wait(st.w);clearInterval(iv);continue;}
     if(st.taps){show(st,'<div class="cd" id="rlC">GO</div>');beep(1000,250);for(let n=1;n<=st.taps&&!rl.stop;n++){$('rlC').textContent=n+' ▼ DOWN';beep(1000,120);await sleep(450);$('rlC').textContent=n+' ▲ UP';beep(700,80);await sleep(450);}continue;}
     if(st.w){show(st);beep(880,250);await wait(st.w);continue;}
-    if(st.t){show(st,'<div class="cd" id="rlC"></div>'+(st.chk==='idle'?'<div id="rlI" class="small" style="margin-top:6px"></div>':''));beep(st.cls==='stop'?440:880,250);const tEnd=performance.now()+st.t*1000;
+    if(st.ask){show(st);beep(880,250);rl.ans[st.key]=await new Promise(res=>{const row=document.createElement('div');row.className='ctl';row.style.marginTop='10px';
+      for(const a of st.ask){const b=document.createElement('button');b.className='pri';b.style.fontSize='20px';b.textContent=a;b.onclick=()=>{beep(660);res(a)};row.append(b);}box.firstChild.append(row);
+      const iv=setInterval(()=>{if(rl.stop){clearInterval(iv);res(null)}},200);});continue;}
+    if(st.t){show(st,'<div class="cd" id="rlC"></div>'+(st.chk==='idle'?'<div id="rlI" class="small" style="margin-top:6px"></div>':''));beep(st.cls==='stop'?440:880,250);const tEnd=performance.now()+st.t*1000,tC0=(performance.now()-t0)/1000;
       while(!rl.stop){const left=Math.ceil((tEnd-performance.now())/1000);if(left<=0)break;const m=Math.floor(left/60);$('rlC').textContent=m?m+':'+String(left%60).padStart(2,'0'):left;if(left<=3)beep(600,60);await sleep(250);}
+      if(st.cap&&!rl.stop){const tC1=(performance.now()-t0)/1000,g=k2=>{const r=S.range(k2,tC0,tC1).filter(p=>k2!=='rpm'||p[1]>300);const x=stats(r);if(x)x.sd=Math.sqrt(r.reduce((a,p)=>a+(p[1]-x.mean)**2,0)/r.length);return x;};
+        rl.cap[st.cap]={rpm:g('rpm'),maf:g('maf'),tps:g('tps'),fs:S.range('fsys',tC0,tC1).map(p=>p[1])};}
+      if(st.chk==='iac'&&!rl.stop){box.firstChild.insertAdjacentHTML('beforeend',iacSummary(rl.cap,rl.ans));beep(1200,300);rl.done=true;}
       if(st.chk==='idle'&&!rl.stop){const tN=(performance.now()-t0)/1000,r=S.range('rpm',tN-30,tN).filter(p=>p[1]>300);const tim=S.range('tim',tN-30,tN);
         let msg;if(r.length<5)msg='<b>No RPM data.</b> Is the engine running and the adapter connected?';else{const st2=stats(r),[lo,hi]=P.idle;st2.sd=Math.sqrt(r.reduce((a,p)=>a+(p[1]-st2.mean)**2,0)/r.length);const good=st2.mean>=lo-50&&st2.mean<=hi+50&&st2.sd<40;
           msg=`<b>${good?'✓ Idle learned.':'✕ Idle still off.'}</b> Average ${Math.round(st2.mean)} rpm (target ${lo}–${hi}), swing ±${Math.round(st2.sd)} rpm${tim.length?`, timing ${stats(tim).mean.toFixed(1)}°`:''}. `+(good?'Now drive it normally for 10 minutes so the trims settle, then log a drive.':k==='ver'?'Run the relearn once more. If it fails twice, look for an air leak after the MAF, a dirty throttle body, or a MAF still misreading; the dealer can also force it with CONSULT.':'Check for a vacuum leak or a sticking idle air valve; see the Sensor health panel.');}
@@ -840,6 +953,7 @@ async function rlRun(){
   }}finally{clearInterval(pedTick);relFocus=null;focusVer++;$('rlGo').hidden=false;$('rlAbort').hidden=true;if(rl&&rl.stop)box.innerHTML='<div class="small mute">Stopped. To try again: key OFF, wait 10 seconds, press Start guided relearn.</div>';rl=null;}
 }
 $('rlGo').onclick=()=>{beep(880,10);rlRun();};
+{const ri=rlIntro;rlIntro=function(){ri();$('rlGo').textContent=rlKey()==='imp'?'Start idle air valve check':'Start guided relearn';};}
 $('rlAbort').onclick=()=>{if(rl)rl.stop=true;};
 rlIntro();rlPre();setInterval(()=>{if(!rl)rlPre();},2000);
 {const po=$('profile').onchange;$('profile').onchange=e=>{po(e);rlIntro();rlPre();};}
